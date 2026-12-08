@@ -39,6 +39,8 @@ class QuickOption(val label: String, val glyph: Int, val action: () -> Unit) {
         const val RENAME = 7
         const val BUBBLE = 8
         const val WIDGETS = 9
+        const val HIDE = 10
+        const val SHOW = 11
     }
 }
 
@@ -526,6 +528,18 @@ class GlyphView(context: Context, private val glyph: Int, color: Int) : View(con
                 canvas.drawRoundRect(cx + g, cy - r, cx + r, cy - g, cr, cr, p)
                 canvas.drawRoundRect(cx - r, cy + g, cx - g, cy + r, cr, cr, p)
                 canvas.drawRoundRect(cx + g, cy + g, cx + r, cy + r, cr, cr, p)
+            }
+            QuickOption.HIDE -> {
+                // an eye with a slash through it: hide
+                canvas.drawCircle(cx, cy, r, p)
+                canvas.drawLine(cx - r * 0.75f, cy - r * 0.75f, cx + r * 0.75f, cy + r * 0.75f, p)
+            }
+            QuickOption.SHOW -> {
+                // an open eye: show
+                canvas.drawCircle(cx, cy, r, p)
+                p.style = Paint.Style.FILL
+                canvas.drawCircle(cx, cy, r * 0.28f, p)
+                p.style = Paint.Style.STROKE
             }
             QuickOption.INFO -> {
                 val rr = s * 0.3f

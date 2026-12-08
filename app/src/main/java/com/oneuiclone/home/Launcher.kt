@@ -14,6 +14,7 @@ import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.widget.FrameLayout
+import android.widget.LinearLayout
 import android.widget.Toast
 import com.oneuiclone.home.debug.AnimLog
 import com.oneuiclone.home.device.DeviceProfile
@@ -43,6 +44,10 @@ import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.sqrt
 
+/**
+ * How many of the most often opened apps the Apps screen's "Short by app" row shows.
+ */
+private const val SHORT_ROW_MAX = 5
 /**
  * Whether app closes zoom the launcher's wallpaper copy out. Off: they leave the real wallpaper to the system, as they
  * always did for a wallpaper set from another app (no copy). The copy is drawn in the launcher window, which the
@@ -279,6 +284,8 @@ class Launcher(val activity: LauncherActivity, initialPage: Int = 0) : AppReposi
     /** The Apps screen's A–Z rail (null when turned off in Settings). */
     private var letterRail: com.oneuiclone.home.ui.LetterRail? = null
     private var railHooked = false
+    /** The Apps screen's "Short by app" row: shortcuts to the most often opened apps, above the A–Z grid. */
+    private var shortAppsRow: LinearLayout? = null
     lateinit var searchPill: SearchPill; private set
     /** One UI 9 Finder-style Search button left of the page dots. */
     lateinit var homeSearch: HomeSearchButton; private set
@@ -744,7 +751,13 @@ class Launcher(val activity: LauncherActivity, initialPage: Int = 0) : AppReposi
             addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ -> v.clipBounds = Rect(0, 0, v.width, v.height) }
         }
         appsGrid = CellLayout(activity, dp.appsCols, 1)
-        appsScroll.addView(appsGrid, FrameLayout.LayoutParams(MATCH_PARENT, dp.appsGrid.height() / dp.appsRows))
+        val appsContent = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+        val shortcutsRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+        shortcutsRow.visibility = View.GONE
+        appsContent.addView(shortcutsRow, LinearLayout.LayoutParams(MATCH_PARENT, dp.iconSizePx))
+        appsContent.addView(appsGrid, LinearLayout.LayoutParams(MATCH_PARENT, dp.appsGrid.height() / dp.appsRows))
+        appsScroll.addView(appsContent, FrameLayout.LayoutParams(MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        shortAppsRow = shortcutsRow
         // the list ends just above the floating search pill
         appsLayer.addView(appsScroll, FrameLayout.LayoutParams(MATCH_PARENT, dp.searchBarTop - dp.dpi(8f) - listTop).apply {
             topMargin = listTop
@@ -1001,6 +1014,8 @@ class Launcher(val activity: LauncherActivity, initialPage: Int = 0) : AppReposi
                 (workspace.pageAt(item.screen) as? CellLayout)?.addCell(wc, item.x, item.y, item.sx, item.sy)
                 continue
             }
+            // an app the user hid off the launcher leaves Home (and its dock) without leaving the model
+            if (item is HomeItem.App && r.get(item.key) != null && prefs.hiddenApps.contains(item.key.component.packageName)) continue
             val v = createItemView(item, r) ?: continue
             when (item.container) {
                 Container.WORKSPACE -> { v.showLabel = prefs.homeLabels; (workspace.pageAt(item.screen) as? CellLayout)?.addCell(v, item.x, item.y, item.spanX, item.spanY) }
@@ -1633,7 +1648,7 @@ class Launcher(val activity: LauncherActivity, initialPage: Int = 0) : AppReposi
         popup?.dismiss()
         val m = model ?: return
         val opts = ArrayList<com.oneuiclone.home.ui.QuickOption>()
-        // the row's order is always Bubble, Widgets, Remove (or Add to Home), Uninstall; each only when it applies
+        // the row's order is always Bubble, Widgets, Remove (or Add to Home), Hide/Show, Uninstall; each only when it applies
         if (app != null && prefs.appBubbles && AppBubbles.supports(app)) {
             opts += com.oneuiclone.home.ui.QuickOption("Bubble", com.oneuiclone.home.ui.QuickOption.BUBBLE) { bubble(v, app) }
         }
@@ -1644,6 +1659,9 @@ class Launcher(val activity: LauncherActivity, initialPage: Int = 0) : AppReposi
             }
         }
         if (fromApps && app != null) {
+            opts += com.oneuiclone.home.ui.QuickOption(
+                if (isHidden(app)) "Show" else "Hide",
+                if (isHidden(app)) com.oneuiclone.home.ui.QuickOption.SHOW else com.oneuiclone.home.ui.QuickOption.HIDE) { showOrHide(app) }
             opts += com.oneuiclone.home.ui.QuickOption("Add to Home", com.oneuiclone.home.ui.QuickOption.ADD) { addToHome(app) }
         } else if (item != null && !prefs.lockLayout) {
             opts += com.oneuiclone.home.ui.QuickOption("Remove", com.oneuiclone.home.ui.QuickOption.REMOVE) {
@@ -1790,6 +1808,20 @@ class Launcher(val activity: LauncherActivity, initialPage: Int = 0) : AppReposi
         m.save(); if (rebind) bindWorkspace()
     }
 
+    /** Hide an app off the launcher (Home drops it, the drawer marks it), or bring a hidden one back. Persisted in prefs. */
+    private fun showOrHide(app: AppInfo) {
+        val pkg = app.key.component.packageName
+        prefs.hiddenApps = if (prefs.hiddenApps.contains(pkg)) prefs.hiddenApps - pkg else prefs.hiddenApps + pkg
+        popup?.dismiss()
+        if (::dp.isInitialized && prefsSnapshot.isNotEmpty() && snapshot() != prefsSnapshot) {
+            edit.reset()
+            setupProfile(root.width, root.height)
+        }
+    }
+
+    /** An app the user hid off the launcher: not on Home, marked in the drawer (long-press → Show brings it back). */
+    private fun isHidden(app: AppInfo) = prefs.hiddenApps.contains(app.key.component.packageName)
+
     /** Icons › Apply to Apps screen and search: there (and in the Bubble and Split panels) apps get Home's icons, not their own. */
     private val appsScreenThemed get() = (prefs.themedIcons || prefs.darkIcons || prefs.iconPack.isNotEmpty()) && prefs.themeAppsScreen
 
@@ -1803,10 +1835,41 @@ class Launcher(val activity: LauncherActivity, initialPage: Int = 0) : AppReposi
         if (themed && (prefs.iconGlass || app.needsPlateGlass)) v.plateGlass = widgetGlass
     }
 
+    /**
+     * The Apps screen's "Short by app": shortcuts to the apps most often opened, from the launcher's own launch
+     * counts (which don't need the Android usage-access permission; the system's own counts join in when allowed).
+     */
+    private fun topUsedApps(apps: List<AppInfo>): List<AppInfo> {
+        val scores = usage.scores(apps)
+        return apps.filter { !prefs.hiddenApps.contains(it.key.component.packageName) }
+            .map { it to scores[it.key] }
+            .filter { it.second > 0.0 }
+            .sortedByDescending { it.second }
+            .take(SHORT_ROW_MAX)
+            .map { it.first }
+    }
+
     fun bindApps() {
         val r = repo ?: return
         val apps = r.apps                                       // already sorted A–Z (Collator)
         val rows = maxOf(1, (apps.size + dp.appsCols - 1) / dp.appsCols)
+        // the shortcuts row: the apps most often opened, from the launcher's own launch counts (local, no usage access needed)
+        val topApps = topUsedApps(apps)
+        shortAppsRow?.let { row ->
+            row.removeAllViews()
+            row.visibility = if (topApps.isEmpty()) View.GONE else View.VISIBLE
+            row.layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, if (topApps.isEmpty()) 0 else dp.iconSizePx)
+            topApps.forEach { app ->
+                val tile = IconView(activity, dp).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp.iconSizePx, dp.iconSizePx)
+                    setAppsIcon(this, app)
+                    contentDescription = app.label
+                    setOnClickListener { launch(this, app) }
+                }
+                tile.setOnLongClickListener { showQuickOptions(tile, null, app, true); true }
+                row.addView(tile)
+            }
+        }
         appsGrid.removeAllViews()
         appsGrid.rows = rows
         val topGap = dp.appsGrid.top - insets.top
@@ -1815,11 +1878,12 @@ class Launcher(val activity: LauncherActivity, initialPage: Int = 0) : AppReposi
         apps.forEachIndexed { i, app ->
             appsGrid.addCell(IconView(activity, dp).apply {
                 setAppsIcon(this, app)
+                if (prefs.hiddenApps.contains(app.key.component.packageName)) { iconAlpha = 0.35f; labelAlpha = 0.35f }
                 label = app.label
                 contentDescription = app.label
                 appInfo = app
                 showLabel = prefs.appsLabels
-                setOnClickListener { launch(this, app) }
+                setOnClickListener { if (!prefs.hiddenApps.contains(app.key.component.packageName)) launch(this, app) }
                 attachItem(this, null, app, true) { appsSiblings() }
             }, i % dp.appsCols, i / dp.appsCols)
         }

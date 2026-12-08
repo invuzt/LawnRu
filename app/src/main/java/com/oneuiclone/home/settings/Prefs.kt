@@ -57,6 +57,10 @@ class Prefs(context: Context) {
     var hideSearchRow: Boolean get() = sp.getBoolean("hide_search_row", false); set(v) = sp.edit().putBoolean("hide_search_row", v).apply()
     var lockLayout: Boolean get() = sp.getBoolean("lock_layout", false); set(v) = sp.edit().putBoolean("lock_layout", v).apply()
     var addNewApps: Boolean get() = sp.getBoolean("add_new_apps", false); set(v) = sp.edit().putBoolean("add_new_apps", v).apply()
+    /** Apps the user hid off the launcher (Home drops them, the drawer marks them); long-press → Show brings them back. */
+    var hiddenApps: Set<String>
+        get() = sp.getStringSet("hidden_apps", emptySet()) ?: emptySet()
+        set(v) { sp.edit().putStringSet("hidden_apps", v).apply() }
     /** Icons › Icon colour: Themed and Frosted icons' colour (opaque ARGB), or 0 for the colour palette's. Moves IconFactory.themeColor along with it. */
     var themeColor: Int get() = sp.getInt("theme_color", 0)
         set(v) { sp.edit().putInt("theme_color", v).apply(); com.oneuiclone.home.icons.IconFactory.themeColor = v }
